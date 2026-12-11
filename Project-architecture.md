@@ -1,6 +1,48 @@
 An operator installs the workflow beside a project. Hermes owns the board and the process that claims work. The project owns what is worth doing, where results belong and who may release them. The distinction matters: an accepted card can describe a draft that has not merged.
 
-Contents: [Boundaries](#boundaries) · [Installation and upgrades](#installation-and-upgrades) · [Scheduling](#scheduling) · [Intake and independent review](#intake-and-independent-review) · [Worker sessions](#worker-sessions) · [Publication and release](#publication-and-release)
+Contents: [Actors, records and ownership](#actors-records-and-ownership) · [Boundaries](#boundaries) · [Installation and upgrades](#installation-and-upgrades) · [Scheduling](#scheduling) · [Intake and independent review](#intake-and-independent-review) · [Worker sessions](#worker-sessions) · [Publication and release](#publication-and-release)
+
+## Actors, records and ownership
+
+The operator selects project policy; a repository approver authorizes release. They may be the same person, but configuring a destination is not approving a change. Planning owns the issue specification. Reconciliation translates it into a card; the Hermes gateway owns claims. Developer and Reviewer are assigned Hermes profiles, not model products. Each delegates its turn to a named worker (Codex or Copilot) and validates the result. The release role consumes reviewed evidence rather than producing it.
+
+The ownership map below separates the durable records from the components that act on them. A named link identifies a destination; it grants no access. A reviewed head is the exact commit accepted in review, not a branch name.
+
+```mermaid
+flowchart LR
+  Operator -->|configures| Policy[Project workflow checkout]
+  Planning -->|specifies work in| Issue[Issue or PR]
+  Reconciliation -->|reads| Issue
+  Reconciliation -->|sets links and prerequisites on| Card[Native board card]
+  Card -->|links to| Issue
+  Gateway -->|claims and routes| Card
+  Policy -->|sets assignments and repository rules for| Roles[Workflow roles]
+  Roles -->|record verified heads on| Card
+  Planning -->|commits model facts to| Policy
+```
+
+The handoff has two decision points: the gateway can finish independent review without permission to merge, and a release cannot reuse review of a different head.
+
+```mermaid
+sequenceDiagram
+  participant G as Hermes gateway
+  participant D as Developer profile
+  participant W as Developer worker
+  participant R as Reviewer profile
+  participant V as Reviewer worker
+  participant L as Release role
+  participant F as Repository host
+  G->>D: Claim ready card
+  D->>W: Pass named links and task
+  W->>F: Publish tested draft
+  W-->>D: Return links and result
+  D-->>G: Hand off verified head
+  G->>R: Dispatch independent review
+  R->>V: Check linked draft in separate workspace
+  V-->>R: Return findings or approval
+  R-->>G: Request changes or accept exact head
+  L->>F: Check accepted head, human approval and release gates
+```
 
 ## Boundaries
 
@@ -15,6 +57,8 @@ Bootstrap into a project directory rather than the user's global home. Keep the 
 Resolve the board slug and default review assignment from board policy. Resolve source, destination, base, final branch, required checks and approvers per repository. Keep host secrets out of both repositories. Select the Hermes profile model separately from the named worker model. Verify the setup in layers: `install.sh check` and board readback establish local readiness; an actual model turn establishes inference readiness; a separately authorized write establishes repository access. None implies the next. The dashboard launcher points at an isolated loopback board and supports tunnel access. The [project settings view](https://github.com/milyin/hermes-kanban-workflow/issues/109) is proposed, not part of that launcher.
 
 Field Service can capture local edits to managed shared code upstream as a draft, or merge upstream changes downstream. Both directions are opt-in. Preserve local project policy; if overlapping edits cannot be reconciled, keep the active installation and open a decision instead of deploying a partial merge. Setup and upgrade consent are distinct: reconcile only declared exact commands, preserve operator-owned rules and revocations, and report missing host prerequisites. An allowlist does not grant remote permission. Uninstall suspends dispatch and scheduled entry points, removing owned launchers rather than deleting the board, policy history or unrelated files. Reinstall can restore the retained setup.
+
+To register the first code target, add `repositories: {example/service: {base_branch: main}}` to `repositories.yaml` in the bound project workflow checkout, substituting the actual destination and branch. Commit it for deployment history. The [policy reader](https://github.com/milyin/hermes-kanban-workflow/blob/f89f820/scripts/project_policy.py) uses the current file, not a cached release snapshot. The clone source defaults to the destination and the final branch to the base. No binding or no file means no configured targets; a bound checkout that disappeared is an error. Read back the target before testing credentials. Neither an empty board nor a valid entry proves that anyone can publish.
 
 ## Scheduling
 
