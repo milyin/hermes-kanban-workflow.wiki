@@ -1,3 +1,1 @@
-Setup establishes a project-local workflow: role profiles, scheduled responsibilities and repository settings. Upgrades reconcile declared requirements with operator consent. Uninstall suspends the workflow while retaining project state for reinstall. A usable board does not prove a model can take a turn, and a model login does not authorize repository writes.
-
-The operator can open the isolated Hermes board. The project launcher handles how to reach it, locally or through an SSH tunnel. The proposed [workflow settings view](https://github.com/milyin/hermes-kanban-workflow/issues/109) would show which settings and prompts apply to this deployment. It is not a second source of configuration and is not shipped functionality.
+This material is now maintained in [Project architecture: Installation and upgrades](Project-architecture#installation-and-upgrades) and [Worker sessions](Project-architecture#worker-sessions).
