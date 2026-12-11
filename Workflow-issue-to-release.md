@@ -1,0 +1,3 @@
+Planning records scope, dependencies and acceptance checks in the issue. Card reconciliation maps actionable work to the board. The native dispatcher follows those dependencies and assigns the worker; planning does not also operate a queue.
+
+For a PR deliverable, the Developer hands off the tested checkout and its corresponding draft PR. An independent Reviewer assesses that revision. If the head changes, earlier evidence is not approval of the replacement. Review acceptance is not permission to assume the PR merged: release follows repository policy, and planning integrates the change only after verifying the merge on the intended final branch. That last check keeps architecture guidance about shipped behavior rather than promising what a draft might do.

@@ -1,7 +1,10 @@
 # Architect reports
 
+[[Project architecture|Project-architecture]] explains the workflow and its boundaries.
+
 Chronological planning record, newest first. Times are as labeled on each report.
 
+- [[Planning-2026-12-11-1230-UTC]]
 - [[Planning-2026-12-11-112232-UTC]]
 - [[Planning-2026-12-11-020530-UTC]]
 - [[Planning-2026-12-10-231213-UTC]]
