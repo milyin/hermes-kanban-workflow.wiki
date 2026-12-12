@@ -35,11 +35,13 @@ sequenceDiagram
   G->>D: Claim ready card
   D->>W: Pass named links and task
   W->>F: Publish tested draft
-  W-->>D: Return links and result
+  W-->>D: Return result with null or complete links
+  D->>D: Validate result before recording a candidate
   D-->>G: Hand off verified head
   G->>R: Dispatch independent review
   R->>V: Check linked draft in separate workspace
-  V-->>R: Return findings or approval
+  V-->>R: Return verdict with null or complete links
+  R->>R: Validate result and recheck heads for approval
   R-->>G: Request changes or accept exact head
   L->>F: Check accepted head, human approval and release gates
 ```
@@ -84,6 +86,8 @@ Use one gateway dispatcher for eligible work and independent review; turn automa
 
 In the [shipped schedule](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/code/cron.yaml), the strategic pass starts at 03:05 with planning followed by profile memory review. Tactical reconciliation runs at minute five every six hours; the Coordinator is its default assignment. Operational exception handling runs every ten minutes. These are defaults, not hard-coded responsibilities of profiles with those names. Run the proxy with `--check` to inspect the effective schedule without starting agents.
 
+`./setup.sh cron show` prints the project override if one exists, otherwise the system file. For example, if it prints only `jobs: {operational: {enabled: false}}`, the project has paused operational work. Planning and reconciliation still inherit their schedules. To see the combined result, open Workflow or use the proxy check. Take care with an empty mapping: omitting `jobs` keeps inherited jobs, but `jobs: {}` removes them all. [The editor](https://github.com/milyin/hermes-kanban-workflow/blob/6e5d567/scripts/project_setup.py#L65-L97) validates a temporary copy against the real project before saving. If someone else saves first, reopen the file rather than overwriting their change.
+
 The schedule check tells you who will run, not what text they will receive or whether they ran. For `tactical / cards`, the [resolver](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/code/proxy_cron.py) puts `cron-prompts/cards.md` first. The next file, [the GitHub issue source](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/code/cron-prompts/issue-sources/github.md), selects `gh`, HTTPS checkout and the configured App. In project `cron.yaml`, use `integration_prompts` to replace only that second part. `append_prompts` adds instructions last. Setting `prompts` discards the entire inherited list, including its integration. Check the order in Workflow. All three choices can still print `cards=coordinator`. If the source is unavailable, reconciliation must stop before changing the queue.
 
 When a pass seems to be missing, distinguish a scheduled time slot from a successful run. The [proxy](https://github.com/milyin/hermes-kanban-workflow/blob/f89f820/workflow/code/proxy_cron.py#L272-L297) saves the latest due slot under the job name before starting its elements. On first startup it records a slot older than or equal to one polling interval without running it. If one element later reports an error, the proxy reports failure and still tries the remaining elements. A second tick for that slot does not retry the failed element. This prevents duplicate launches; the saved slot alone cannot tell an operator that planning finished.
@@ -106,17 +110,49 @@ Suppose a card names issue 7 and the Developer opens draft 8. The Reviewer needs
 
 The [intake command](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/roles.py#L196-L216) checks the description before creating a card. The [link parser](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/worker_contract.py) expects exactly one such section. It ignores URLs elsewhere, checks each destination against its type, lowercases owner and repository, and removes duplicates within a type. The launcher passes the resulting lists to the named worker, not the rest of the description. The labels help readers; the URLs identify the work.
 
-`links: null` keeps the original lists. A replacement is the whole set, not a patch. For this example the worker should return both URLs, with explicit empty arrays for `repositories` and `wiki_pages`. A blocked response must give a reason and keep `links` null. The schema requires all four arrays in a replacement, but the host parser currently treats omitted arrays as empty. [Issue #115](https://github.com/milyin/hermes-kanban-workflow/issues/115) proposes rejecting incomplete replacements. Don't rely on that check yet.
+The card can omit unused bullet types. A worker returning JSON has a different choice: `links: null` keeps the original lists, or a complete object replaces them. To add draft 8 and keep issue 7, the Developer returns:
+
+```json
+{
+  "status": "ready",
+  "links": {
+    "repositories": [],
+    "issues": ["https://github.com/team/example/issues/7"],
+    "pull_requests": ["https://github.com/team/example/pull/8"],
+    "wiki_pages": []
+  },
+  "reason": null
+}
+```
+
+Both profiles use the [same parser](https://github.com/milyin/hermes-kanban-workflow/blob/6e5d567/workflow/worker_contract.py#L43-L67). The four arrays must contain at least one valid URL between them. Omitting `issues` now blocks the handoff before the launcher records a new candidate or changes the card links. Returning `issues: []` explicitly removes the issue, so include every link the next worker needs. A blocked worker must supply a nonblank reason and `links: null`. [PR #116](https://github.com/milyin/hermes-kanban-workflow/pull/116) fixed [#115](https://github.com/milyin/hermes-kanban-workflow/issues/115); it didn't change the bullet format.
 
 The [handoff writer](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/worker.py#L199-L214) locks the board for a write, checks the active run and assignee, and reads the card again. If someone changed the destinations in the meantime, the writer stops rather than replacing their scope. Otherwise it preserves surrounding notes, removes matching legacy PR bullets for verified drafts and records an edit if the body changed. A link identifies draft 8. The separate review receipt records which commit the Reviewer accepted.
 
 ## Worker sessions
 
-Resolve `<assigned-profile>/worker.yaml` at dispatch: agent, optional model and extra project prompt. Combine the lane instructions with project guidance and the current named links. Give the worker a scratch workspace, bounded access and a result schema: status, links (null to retain them or a complete replacement), and reason for a block. Keep identity for inference separate from credentials for Git operations. Persist the run result and its handoff before scratch cleanup.
+The profile determines whose settings to read. The job determines which instructions to give the worker. For example, `./setup.sh worker reviewer --agent copilot` changes the Reviewer preset, leaving Developer alone. [Setup](https://github.com/milyin/hermes-kanban-workflow/blob/6e5d567/scripts/project_setup.py#L28-L47) drops the previous agent's model override on a switch and keeps the project prompt. Without an explicit model, [the resolver](https://github.com/milyin/hermes-kanban-workflow/blob/6e5d567/scripts/worker_settings.py#L41-L49) chooses `auto` for Copilot or the installation default for Codex. `--default-model` clears an override without switching agents.
+
+```mermaid
+flowchart TD
+  Setup[Project setup] -->|saves selection| Preset[Profile worker.yaml]
+  Gateway[Hermes gateway] -->|dispatches assigned profile| Launcher[Worker launcher]
+  Launcher -->|reads on each turn| Preset
+  Launcher -->|opens or resumes thread| Codex[Codex app server]
+  Launcher -->|starts isolated process| Copilot[Copilot CLI]
+  Policy[Administrator policy] -->|requires sandbox| Copilot
+  Codex -->|returns result| Parser[Shared result parser]
+  Copilot -->|returns result| Parser
+  Parser -->|passes valid result to| Handoff[Profile handoff]
+```
+
+Run `./setup.sh worker reviewer` to read back the choice. Even a successful `copilot` / `auto` readback says nothing about login. At dispatch, the [launcher](https://github.com/milyin/hermes-kanban-workflow/blob/6e5d567/workflow/worker.py#L144-L196) combines common instructions, the Developer or Reviewer instructions, the optional profile prompt and the current named links. It passes the selected worker a scratch workspace and a result schema. The profile saves the run result before scratch cleanup.
 
 Codex is the default. Start an app-server thread on first dispatch or resume the worker's saved thread for the board/card/profile. Record its ID and working directory; advertise a live socket while the thread accepts connections. `./session.sh WORKER CARD_ID` reads user and assistant messages from persisted rollout history and follows live output, without sending a turn or acquiring control. Multiple viewers can coexist. `--board BOARD` selects another board. `--take` instead obtains exclusive control: attach to the live endpoint or resume the saved thread. If the scratch checkout is gone, use a separate operator workspace, not a reconstruction of uncommitted files. After intervention in an active run, wait for disconnect and idle, discard the automated verdict and park for operator routing. Record agreed scope in the issue or PR before returning the card to Ready.
 
-Copilot runs a new noninteractive CLI turn on each dispatch; do not design around thread resumption. Use a temporary private Copilot home, a separately provisioned inference token and administrator-enforced Linux sandbox policy. Refuse the turn if policy, sandbox or authentication is unavailable. Record the run ID and completed worker response. The same session command displays that response, not a live transcript; `--take` is rejected. The result-validation and independent-review rules are shared even though operator control differs. See the [launcher and backend selection](https://github.com/milyin/hermes-kanban-workflow/blob/f89f820/workflow/worker.py) and [Copilot adapter](https://github.com/milyin/hermes-kanban-workflow/blob/f89f820/workflow/copilot_runner.py).
+Copilot starts a fresh noninteractive process in an empty launch directory with a temporary private home. An interactive login in the operator's home does not follow it. The [adapter](https://github.com/milyin/hermes-kanban-workflow/blob/6e5d567/workflow/copilot_runner.py) needs a separate model credential in the launcher's environment. The GitHub App authorizes repository operations, not model calls. The adapter checks the CLI and Linux sandbox in that environment and requires an administrator policy that forbids bypass. A successful host check can coexist with a failed check inside a worker. Only an authenticated turn through the assigned gateway demonstrates that the setup works. [Draft #118](https://github.com/milyin/hermes-kanban-workflow/pull/118) proposes checking prerequisites before saving a preset.
+
+For Copilot, the session command uses the recorded run ID to show the completed response. There is no live transcript or thread to resume, and `--take` is rejected. Both workers still follow the same result and independent review rules. See the [session launcher](https://github.com/milyin/hermes-kanban-workflow/blob/6e5d567/workflow/worker.py#L524-L550).
 
 ## Publication and release
 
