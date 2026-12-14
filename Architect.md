@@ -4,6 +4,7 @@
 
 Chronological planning record, newest first. Times are as labeled on each report.
 
+- [[Planning-2026-12-14-020518-UTC]]
 - [[Planning-2026-12-13-020626-UTC]]
 - [[Planning-2026-12-12-020552-UTC]]
 - [[Planning-2026-12-12-003652-UTC]]

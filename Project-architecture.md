@@ -1,6 +1,6 @@
 An operator installs the workflow beside a project. Hermes owns the board and the process that claims work. The project decides what is worth doing, where results belong and who may release them. An accepted card can describe a draft that has not merged.
 
-Contents: [Actors, records and ownership](#actors-records-and-ownership) · [Boundaries](#boundaries) · [Installation and upgrades](#installation-and-upgrades) · [Reading the dashboard](#reading-the-dashboard) · [Scheduling](#scheduling) · [Intake and independent review](#intake-and-independent-review) · [How links survive a handoff](#how-links-survive-a-handoff) · [Worker sessions](#worker-sessions) · [Publication and release](#publication-and-release) · [Which checks count](#which-checks-count)
+Contents: [Actors, records and ownership](#actors-records-and-ownership) · [Boundaries](#boundaries) · [Concurrent memory edits](#concurrent-memory-edits) · [Installation and upgrades](#installation-and-upgrades) · [Field Service recovery](#field-service-recovery) · [Reading the dashboard](#reading-the-dashboard) · [Scheduling](#scheduling) · [Intake and independent review](#intake-and-independent-review) · [How links survive a handoff](#how-links-survive-a-handoff) · [Worker sessions](#worker-sessions) · [Publication and release](#publication-and-release) · [Which checks count](#which-checks-count)
 
 ## Actors, records and ownership
 
@@ -20,6 +20,8 @@ flowchart LR
   Roles -->|record verified heads on| Card
   Planning -->|commits model facts to| Policy
   Service[Field Service] -->|syncs| Policy
+  Service -->|records maintenance conflicts on| Page[Field Service profile page]
+  Operator -->|reviews proposed resolution on| Page
   Service -->|proposes shared changes through| App[GitHub App]
 ```
 
@@ -58,6 +60,14 @@ The board records assignments, prerequisites, holds, run ownership and named lin
 
 The shared workflow interprets links and supplies role instructions. Repository adapters handle checkout, PR inspection, identity and release. A project can select its own reporting destination: this Wiki is policy for this deployment. [The operator's goal](https://github.com/milyin/hermes-kanban-workflow/issues/108) is to separate card administration from Git and core instructions from GitHub. Today you can replace the instructions for reading issues. The workflow still checks for GitHub URLs before submitting a card to Hermes. Changing an intake prompt alone cannot add another repository host.
 
+## Concurrent memory edits
+
+Suppose planning reads the project checkout, then the Coordinator saves a board checkpoint. Planning can still record a verified merge. Each profile owns its own named files, and [the memory writer](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/scripts/workprompts.py#L319-L352) compares the entries it would update. The revision read must be an ancestor of the current commit. An identical replay needs no new commit.
+
+Now suppose a second planner changed the very fact the first planner is updating. If a write is needed and any requested entry changed, the writer refuses the whole edit. The merge receipt stays pending. Read the new fact, reconcile the evidence and submit both names together. A [prompt replacement](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/scripts/workprompts.py#L268-L282) has a stricter rule: reload after any change of the expected commit.
+
+Both paths lock edits and check for local changes to the target files. The [Git transaction](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/scripts/workprompts.py#L188-L234) builds a commit in a temporary index, so a maintainer's unrelated staged work stays out. Git checks the old branch tip again before updating the files. A separate synchronization step follows a memory edit. Check the local commit before retrying a failed push.
+
 ## Installation and upgrades
 
 For fresh unattended setup, give [bootstrap](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/bootstrap.sh) `--non-interactive --parent DIRECTORY --workflow-repo ''` for local Git, or name the project's policy repository instead of the empty string. The directory and repository choice must be explicit on a fresh install. A repeat can reuse the binding. “Project initialized” leaves Hermes and Codex model readiness [unverified](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/scripts/install.py#L535-L536).
@@ -70,14 +80,35 @@ To register the first code target, add `repositories: {example/service: {base_br
 
 Field Service can capture local edits to managed shared code upstream as a draft, or merge upstream changes downstream. Both directions are opt-in. If overlapping edits cannot be reconciled, keep the active installation and open a decision instead of deploying a partial merge. Setup and upgrade consent are distinct: reconcile only declared exact commands, preserve operator-owned rules and revocations, and report missing host prerequisites. An allowlist does not grant remote permission. Uninstall suspends dispatch and scheduled entry points, removing owned launchers rather than deleting the board, policy history or unrelated files. Reinstall can restore the retained setup.
 
+## Field Service recovery
+
+[The operator assigns maintenance to Field Service](https://github.com/milyin/hermes-kanban-workflow/issues/144#issuecomment-7682609533). A conflict in an application PR goes to its implementer. A conflict updating the workflow itself belongs on the Field Service profile page. Do not create a project card for it. Older installations can still produce such cards until upgraded.
+
+```mermaid
+flowchart TD
+  Update[Workflow update] -->|rolls back a conflict| Incident[Field Service incident]
+  Incident -->|replays pinned inputs in isolation| Candidate[Proposed merge and diffs]
+  Candidate -->|operator reviews both sides| Choice{Confirmed action}
+  Choice -->|Pull| Install[Verify installed revision]
+  Choice -->|Push| Draft[Verify App draft head]
+  Choice -->|Inputs changed| Refresh[Refresh preview]
+```
+
+The [incident](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/scripts/field_service_conflicts.py) records local and incoming commits, captured runtime state, paths and local preservation rules. For supported text conflicts, **Prepare with Field Service** asks the profile for a resolution without tools. The helper replays the merge in a disposable checkout, compares the result with both parents and saves a Git bundle. Preparation leaves the installation alone. [Confirmation](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/code/dashboard_field_service.py#L189-L224) rechecks the preview, direction and inputs under an exclusive lock. Pull verifies installation and clears the incident. Push publishes a draft without installing it. A changed input requires another preview.
+
+A squash can preserve every reviewed file yet lose the ancestry Git needs for a clean merge. The [manual preparation command](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/scripts/prepare_field_service_reconciliation.py) handles this narrower case. It checks the merged PR, exact reviewed head, landing and independent approval by an account with at least Write access. It requires a direct conflict with the landing and a clean merge of the installed snapshot with the reviewed head that gives exactly the landed tree. The candidate joins the installed commit and squash landing as parents. Merging it with today's upstream tip must leave that tip's tree unchanged. The operator [runbook](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/doc/PROJECT.md#prepare-a-candidate-after-a-squash-landing) requires independent review and separate authorization to apply the bundle. Neither a scheduled update nor the page runs this command automatically.
+
 ## Reading the dashboard
 
-Open the isolated dashboard on loopback or through the configured tunnel. Under Workflow, [Settings](https://github.com/milyin/hermes-kanban-workflow/issues/109) lists default assignments, enabled schedule elements and prompt sources. It remains read-only. [Cards](https://github.com/milyin/hermes-kanban-workflow/pull/122) lets an authenticated operator inspect active work, change the worker on one card or relaunch it. The general editor, dedicated Cron page and profile histories in [#138](https://github.com/milyin/hermes-kanban-workflow/issues/138) are proposals.
+Open the isolated dashboard on loopback or through the configured tunnel. [Settings](https://github.com/milyin/hermes-kanban-workflow/issues/109) began as an inventory. The [expanded Workflow tab](https://github.com/milyin/hermes-kanban-workflow/issues/138) separates project settings, Cron, Profiles and [Cards](https://github.com/milyin/hermes-kanban-workflow/pull/122). Choose the narrowest change: use Cards for a single retry, Profiles for a worker default and Cron for when a role runs.
 
 ```mermaid
 flowchart LR
-  Tab[Workflow tab] -->|requests settings| API[Dashboard plugin]
-  API -->|runs local helper| Resolver[Settings reader]
+  Tab[Workflow tab] -->|sends operator token| API[Dashboard plugin]
+  API -->|checks versions before edits| Resolver[Settings helper]
+  API -->|edits schedules or runs one element| Cron[Cron helper]
+  API -->|reads reports and logs| Turns[Profile history]
+  API -->|runs tool-free prompt| Profile[Hermes profile]
   Resolver -->|reads assignments and paths| Files[Installed code and project files]
   Resolver -->|reads profile prompts at HEAD| History[Project Git history]
   API -->|sends uncached response| Tab
@@ -87,9 +118,11 @@ flowchart LR
   Cards -->|checks lane and requests relaunch| Board[Configured board]
 ```
 
-The [plugin](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/workflow/dashboard/dashboard/plugin_api.py) locates the installation from its own file path. The browser cannot select a different project. The plugin runs that installation's Python with only the search path in its environment. Settings returns paths and assignments rather than prompt bodies or logs. An uninstall marker produces HTTP 404. If the helper fails or times out, the plugin returns 503 rather than guessing defaults.
+The [plugin](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/dashboard/dashboard/plugin_api.py) locates the installation from its file path and requires operator authentication. The browser cannot select another project. Helpers receive a limited environment. An uninstall marker produces HTTP 404. An unavailable helper can return 503. Settings shows the source, effective or redacted value and manual steps for settings that require host access.
 
-The [settings reader](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/code/dashboard_settings.py) uses the same schedule and worker settings readers as the runners. “Project prompt commit” applies to profile `prompt.md` files. For example, edit a project `cron.yaml` and add a prompt to `developer/worker.yaml` without committing. On reload, the schedule and worker prompt paths can change while the displayed commit stays the same. An uncommitted `developer/prompt.md` won't replace the committed guidance.
+The [settings helper](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/code/dashboard_settings.py) saves review routing and worker configuration in working files. Replacing a project `prompt.md` creates a local commit. A profile's SOUL is its installation-local guidance. Dashboard edits to it stay out of shared updates. The profile model runs Hermes; the worker preset selects the agent that handles a card. A [manual profile prompt](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/code/dashboard_profiles.py#L30-L69) has no tools and cannot claim work or deliver a verdict.
+
+Profiles groups [turn history](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/code/dashboard_history.py) by date and adds hours for frequent schedules. Open the report and event log for the same turn. The report gives the outcome, the log gives lifecycle times. A schedule reservation only identifies the request. The [history writer](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/profile_history.py) assigns a separate turn ID and keeps the first settled outcome. A project report needs a unique `## Workflow turn ID` heading with the actual ID and report text. End the response with `Workflow report: URL`. The [reader](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/profile_report.py) verifies the destination and section before showing the external link.
 
 Suppose a Reviewer timed out. Find the card by assignee or status. The [card helper](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/workflow/code/dashboard_cards.py) can recover a clipped blocker from the latest matching blocked run, never from an older attempt. Change only the Reviewer, leaving the Developer and other cards alone. The helper checks the board and expected settings before saving. Refresh a stale view rather than replacing another operator's edit. A changed override that enables or retains Unsafe (host access outside the usual worker sandbox) needs explicit confirmation. Saving does not start a worker.
 
@@ -105,7 +138,7 @@ In the [shipped schedule](https://github.com/milyin/hermes-kanban-workflow/blob/
 
 The schedule check tells you who will run, not what text they will receive or whether they ran. For `tactical / cards`, the [resolver](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/code/proxy_cron.py) puts `cron-prompts/cards.md` first. The next file, [the GitHub issue source](https://github.com/milyin/hermes-kanban-workflow/blob/50e431b/workflow/code/cron-prompts/issue-sources/github.md), selects `gh`, HTTPS checkout and the configured App. In project `cron.yaml`, use `integration_prompts` to replace only that second part. `append_prompts` adds instructions last. Setting `prompts` discards the entire inherited list, including its integration. Check the order in Workflow. All three choices can still print `cards=coordinator`. If the source is unavailable, reconciliation must stop before changing the queue.
 
-When a pass seems to be missing, distinguish a scheduled time slot from a successful run. The [proxy](https://github.com/milyin/hermes-kanban-workflow/blob/f89f820/workflow/code/proxy_cron.py#L272-L297) saves the latest due slot under the job name before starting its elements. On first startup it records a slot older than or equal to one polling interval without running it. If one element later reports an error, the proxy reports failure and still tries the remaining elements. A second tick for that slot does not retry the failed element. The saved slot alone cannot tell an operator that planning finished.
+[Cron](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/code/dashboard_cron.py) validates a project override against the current revision. A confirmed one-off runs one enabled element through the usual locks without consuming its scheduled slot or changing native pause. The [proxy](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/code/proxy_cron.py#L332-L365) keeps pending occurrences when a profile is busy. It records a stale initial slot without replay and checkpoints an admitted occurrence before starting its elements. A caught failure still lets siblings run. Check the turn report before assuming a saved slot means success.
 
 ## Intake and independent review
 
@@ -118,6 +151,8 @@ The Reviewer profile calls its own worker with current links, a separate session
 For a failed review dispatch, unblock Review instead of submitting another implementation. Older cards can have an empty review request after a real delivery. [Recovery](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/workflow/role_evidence.py#L197-L321) reads settled Done or Archived history without rewriting it. It requires the latest independent completion, the same pair of profiles, a run ID on the latest request and one implementation claim before the newest delivery request. Intervening empty requests must be unclaimed, instantaneous routing records. A later change request, ambiguous run or mismatch in the reviewed PR set, commits or live bases stops recovery. Never search farther back for a more convenient approval.
 
 The separate Developer and Reviewer memory passes can inspect board and linked evidence. Their [instructions](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/workflow/reviewer.md) restrict changes to memory and escalation records. Match a rejection to the candidate actually reviewed, so a later successful delivery does not erase the reason for rework. A timeout without a verdict is not a rejection.
+
+On each pass the [Coordinator](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/coordinator.md) compares active work with a private board checkpoint. Record an owner and next step or wake condition, including for Done cards awaiting delivery. Leave healthy waits quiet. Use the existing card for recovery and reserve operator requests for specific decisions. [Generated comments](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/comment_text.py) keep readable labels instead of URLs because a comment can trigger a publication hold. The original diagnostic stays in the worker result.
 
 ## How links survive a handoff
 
@@ -161,7 +196,9 @@ flowchart TD
   Launcher -->|reads on dispatch| Preset
   Launcher -->|applies role override from| Settings[Card settings]
   Launcher -->|opens or resumes thread| Codex[Codex app server]
-  Launcher -->|starts temporary session| Copilot[Copilot CLI]
+  Launcher -->|runs or resumes saved session| Copilot[Copilot CLI]
+  Operator -->|live or stopped takeover| Codex
+  Operator -->|stopped takeover only| Copilot
   Policy[Administrator policy] -->|constrains launch mode| Copilot
   Codex -->|returns result| Parser[Shared result parser]
   Copilot -->|returns result| Parser
@@ -174,11 +211,15 @@ Codex is the default. Start an app-server thread on first dispatch or resume the
 
 From the host, `--take` requests exclusive control. A live attachment keeps its original permissions. After intervention, wait for disconnect and idle, discard the automated verdict and park for operator routing. Record agreed scope in the issue or PR before returning the card to Ready.
 
-For a stopped thread, [the session launcher](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/workflow/worker.py#L593-L679) reads the current Unsafe choice for the saved role. It can recover a missing role from the matching run and claim. An unknown role stays managed. The launcher verifies the private app server's reported permissions before starting the terminal. If the original workspace is gone, it opens a read-only inspection workspace. If history is also archived, it prints the transcript without reopening the archive.
+For a stopped Codex thread, [the launcher](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/worker.py#L849-L905) verifies the role and saved path, resolves current access and GitHub App scope, then checks the server's effective permissions and `never` approval policy before opening the terminal. It can recreate a verified missing scratch directory empty. Recover files from a draft or repository. Archived or unverifiable sessions refuse takeover. Use the viewer instead.
 
 Copilot uses a neutral launch directory and temporary private home. The operator's interactive login does not follow it. [The adapter](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/workflow/copilot_runner.py) uses an owner-only deployment credential outside Git, falling back to gateway injection only if the file is absent. The GitHub App authorizes repository operations, not inference. [PR #118](https://github.com/milyin/hermes-kanban-workflow/pull/118) added a managed shell challenge before saving a Copilot preset, including during bootstrap with `--copilot-worker PROFILE`. A card override does not run that setup probe. After changing the gateway environment, restart it after active turns finish.
 
-Native sandboxing remains the default. A profile can explicitly opt into host mode under a separate administrator policy. An approved card Unsafe override takes precedence over that selection but cannot override a mandatory device policy. An authenticated host-mode turn does not prove that native sandbox networking works. Unlike in-dispatch correction, the session command can only show Copilot's completed response. It rejects `--take`. [Saved Copilot takeover](https://github.com/milyin/hermes-kanban-workflow/issues/131) is still proposed.
+Native sandboxing remains the default. A profile can opt into host mode under a separate [administrator policy](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/doc/PROJECT.md#L256-L262). A deployment can select protected policies for each mode without changing the machine default. An invalid selector stops launch. [Inherited Unsafe](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/scripts/worker_settings.py#L81-L121) requires a private grant matching this installation and preset. Explicit Managed on the card wins. Unsafe cannot override mandatory device policy.
+
+Copilot normally shows the final response. [Saved takeover](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/worker.py#L803-L846) requires a stopped worker, the original directory identity, matching policy and repository permissions, and no pending correction. The operator holds the card lease and records decisions in the issue or PR. Requeue after exit, which supplies no verdict. The next Copilot dispatch replaces the private redacted history. `--forget-copilot` removes it. [Live steering](https://github.com/milyin/hermes-kanban-workflow/issues/131) remains open.
+
+[Startup admission](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/host_admission.py) serializes launches by user and allows five seconds for memory usage to settle. On Linux the defaults defer a launch below 1024 MiB available or above 20% memory stall pressure over ten seconds. An unavailable measurement skips only that test. The gateway retries in the original lane without charging a worker failure. A deferred format correction resumes just that correction after checking the inputs, so the worker need not publish twice.
 
 ## Publication and release
 
@@ -189,6 +230,10 @@ Distinguish the account that writes from the profile that prepared the text. [Pu
 [The Field Service identity fix](https://github.com/milyin/hermes-kanban-workflow/issues/101) covers both manual and scheduled upstream publication. After the uninstall guard, prepare any pending project branch push with its own repository grant. For a shared change, [the publisher](https://github.com/milyin/hermes-kanban-workflow/blob/c1e90bc/scripts/template_update.py#L271-L350) requires App write access to contents and pull requests, plus workflows when needed. Missing grants stop publication before either push. Use isolated HTTPS Git and the same shared-repository token for the draft API. A matching open PR head and body receipt avoid a duplicate write. Send the deferred project branch only after the update succeeds. These are ordered operations, not an atomic transaction across repositories.
 
 After board acceptance, the release role checks the accepted head and base before marking a draft ready. Managed merge needs an authorized operator distinct from the PR author, that operator's current formal approval of the exact head, the intended final branch, a clean mergeable PR and passing checks. A failed gate leaves the PR unmerged. Verify delivery before archival. Planning consumes a separately keyed merge receipt only after checking the PR against the intended final branch and live code. Commit the receipt with the named model change or the reason none is needed. Historical archived review evidence can recover a missed notification; it does not authorize a new release.
+
+Include the [resolved model and reasoning effort](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/github_signature.py) when supplied. Omit unknown effort.
+
+If an accepted head needs [rework](https://github.com/milyin/hermes-kanban-workflow/blob/669db81/workflow/role_evidence.py#L542-L703), keep the card Done and block merge while the release helper restores draft status and dismisses any superseded operator approval. Pin that review by ID. Only if the current head lacks a decision may the helper look at heads previously accepted on this card for this PR. Retry the same operation after a partial failure. Verify GitHub before returning the original card to its implementer. The new head needs fresh independent review and release approval.
 
 ## Which checks count
 
